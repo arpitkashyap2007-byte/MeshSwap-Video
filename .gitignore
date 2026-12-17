@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+*.onnx
+*.part
+*.npy
+*.frames/
+*.status.json
+*.status.tmp
+*.ffmpeg.log
+*.mp4
+*.png
+!assets/banner.jpg
+.DS_Store
