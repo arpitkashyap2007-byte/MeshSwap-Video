@@ -101,6 +101,34 @@ python3 "${SKILL_DIR}/scripts/swap.py" \
   --occlusion
 ```
 
+### Auto-fix & Openjutsu-Style CPU Suite (`scripts/openjutsu_suite.py`)
+
+CPU-compatible equivalents of Openjutsu's core workflows (no GPU needed):
+
+1. **Find People (Advanced Multi-Person Motion Transfer):** cluster distinct people by ArcFace and export thumbnail crops so you can pick who becomes who with `--face-selector reference:/path/person_00.jpg`:
+   ```bash
+   python3 "${SKILL_DIR}/scripts/openjutsu_suite.py" find-people \
+     --video /abs/path/reference_video.mp4 \
+     --out-dir /abs/path/people_dir
+   ```
+2. **Fix Faces (Close-Up 512×512 Re-Swap & Stitch):** repair ONLY flagged/weak/leak frames from `qa_report.json` (or `--frames 45-52,219`) using `retinaface10g` + `gfpgan` + `--mask-guard` without re-rendering the entire video:
+   ```bash
+   python3 "${SKILL_DIR}/scripts/openjutsu_suite.py" fix-faces \
+     --source /abs/path/face.jpg \
+     --video /abs/path/swapped.mp4 \
+     --qa-report /abs/path/qa_report.json \
+     --output /abs/path/swapped_fixed.mp4
+   ```
+3. **Fix Colours & Relight Presets:** soften harsh AI micro-contrast + filmic tone mapping + 12 relight grades (`neutral`, `clean_natural`, `golden_backlight`, `warm_studio`, `cool_night`, `teal_orange`, `magenta_club`, `teal_lasers`, `soft_pastel`, `vintage_film`, `bw_cinema`, `noir`):
+   ```bash
+   python3 "${SKILL_DIR}/scripts/openjutsu_suite.py" fix-colors \
+     --video /abs/path/swapped_fixed.mp4 \
+     --preset clean_natural \
+     --strength 0.75 \
+     --output /abs/path/swapped_final.mp4
+   ```
+4. **Full Diffusion Cloud GPU Bridge (optional):** see `references/OPENJUTSU_CLOUD_GPU.md` for connecting `D3voz/openjutsu` (`MiniMax H3` / `SAM 3.1` / `FLUX`) on an NVIDIA GPU backend.
+
 ### Multi-person videos
 
 - `--face-selector largest` (default): swaps the largest visible face in each frame.
