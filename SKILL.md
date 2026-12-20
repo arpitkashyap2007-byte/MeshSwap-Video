@@ -36,20 +36,55 @@ Download models (one-time, ~1.1 GB total for `all`, ~850 MB for `fast`):
 python3 "${SKILL_DIR}/scripts/setup_models.py" --profile all
 ```
 
-## 2. Run Face Swap (Image or Video)
+## 2. Mandatory Breakdown → Swap → QA Verify Workflow
 
-### Video face swap (recommended quality)
+Always run these 3 stages in order and include the breakdown summary in the final response (`credit-Arpit09`):
+
+### Stage A — Source Photo Breakdown
+
+Analyze resolution, face size, detector confidence, 68-point pose (`yaw`/`pitch`/`roll`), brightness, sharpness, and identity embedding before swapping:
+
+```bash
+python3 "${SKILL_DIR}/scripts/breakdown_qa.py" \
+  --mode source \
+  --source /abs/path/face.jpg \
+  --report /abs/path/source_breakdown.json
+```
+
+### Stage B — Run Face Swap (with Anti-Dropout Mask Guard)
+
+`swap.py` enables `--mask-guard` by default so steep head turns or low-light side profiles never let `BiSeNet` / `2DFAN4` drop out and leak the original video person mid-video.
 
 ```bash
 python3 "${SKILL_DIR}/scripts/swap.py" \
   --source /abs/path/face.jpg \
   --target /abs/path/reference_video.mp4 \
   --output /abs/path/swapped.mp4 \
+  --detector retinaface10g \
   --enhancer gfpgan \
-  --enhance-blend 0.8 \
-  --color-match 0.65 \
-  --occlusion
+  --enhance-blend 0.68 \
+  --color-match 0.72 \
+  --mesh68 --bisenet --occlusion --mask-guard
 ```
+
+### Stage C — Post-Swap Video Breakdown & Identity Verification
+
+Compare the swapped video frame-by-frame against BOTH the source photo and the original video. Flags any `original_person_leak` (`sim_orig > sim_src`), `low_identity`, `missed_face`, `flicker_glitch`, `color_mismatch`, or `unreal_sharpness`, and saves a visual side-by-side contact sheet of the worst frames:
+
+```bash
+python3 "${SKILL_DIR}/scripts/breakdown_qa.py" \
+  --mode verify \
+  --source /abs/path/face.jpg \
+  --orig-video /abs/path/reference_video.mp4 \
+  --swapped-video /abs/path/swapped.mp4 \
+  --sample-step 3 \
+  --min-sim 0.50 \
+  --report /abs/path/qa_report.json \
+  --contact-sheet /abs/path/worst_frames.png
+```
+
+- **Honest scoring rule**: Report the real measured **ArcFace cosine similarity** (`min`, `p10`, `avg`, `max`) — never fabricate a percentage like `94%`.
+- **Auto-fix loop**: If `status == "FAIL"` (exit code `2`), inspect `original_person_leak_frames` and `worst_frames.png`, then re-run Stage B with stronger settings (e.g., `--detector retinaface10g`, `--det-size 640`, `--mask-guard`, tuned `--enhance-blend` / `--color-match`, or `--no-checkpoint` to rebuild clean frames) and re-run Stage C before delivering the final video.
 
 ### Faster preview on mobile CPU
 

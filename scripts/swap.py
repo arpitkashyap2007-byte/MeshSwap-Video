@@ -589,6 +589,7 @@ def process_face_swap(
     enhance_blend: float,
     soft_box_128: np.ndarray,
     on_stage: Optional[Callable[[str], None]] = None,
+    mask_guard: bool = True,
 ) -> np.ndarray:
     if not faces_to_swap:
         return frame_bgr
@@ -616,25 +617,41 @@ def process_face_swap(
             soft_box_128, m_128_to_work, (work_size, work_size), flags=cv2.INTER_LINEAR, borderValue=0.0
         )
 
-        # Build precision 3-layer mask: 68-mesh silhouette * BiSeNet semantic face * XSeg occlusion
-        mask_work = box_mask
+        # Build precision 3-layer mask: 68-mesh silhouette * XSeg occlusion * BiSeNet semantic face
+        # with anti-dropout guard so profile/tilted turns never leak the original video person.
+        mask_work = box_mask.copy()
+        hull_mask: Optional[np.ndarray] = None
         if pts68 is not None:
             ones = np.ones((68, 1), dtype=np.float32)
             pts68_work = (np.hstack([pts68, ones]) @ m_work.T).astype(np.float32)
             hull_mask = build_mesh_hull_mask(pts68_work, work_size)
             mask_work = np.minimum(mask_work, hull_mask)
 
-        if parser is not None:
-            if on_stage:
-                on_stage("parsing_bisenet")
-            sem_mask = parser.predict_mask(target_work)
-            mask_work = mask_work * sem_mask
-
+        occ_mask: Optional[np.ndarray] = None
         if occlusion is not None:
             if on_stage:
                 on_stage("occlusion_xseg")
             occ_mask = occlusion.predict(target_work)
+            if mask_guard and hull_mask is not None:
+                hull_mean = float(np.mean(hull_mask))
+                occ_mean = float(np.mean(occ_mask * box_mask))
+                # Recover shrunken 2DFAN4 hull on steep side-profile turns using XSeg silhouette
+                if hull_mean < 0.17 and occ_mean > hull_mean * 1.12:
+                    hull_rec = float(np.clip((0.17 - hull_mean) / 0.08, 0.0, 1.0))
+                    mask_work = np.maximum(mask_work, box_mask * hull_rec * 0.92)
             mask_work = mask_work * occ_mask
+
+        if parser is not None:
+            if on_stage:
+                on_stage("parsing_bisenet")
+            sem_mask = parser.predict_mask(target_work)
+            if mask_guard:
+                base_area = float(np.mean(mask_work))
+                sem_cov = float(np.mean(sem_mask * mask_work)) / max(1e-6, base_area)
+                if sem_cov < 0.78:
+                    recovery = float(np.clip((0.78 - sem_cov) / 0.30, 0.0, 1.0))
+                    sem_mask = np.maximum(sem_mask, recovery * 0.96)
+            mask_work = mask_work * sem_mask
 
         mask_work = np.clip(mask_work, 0.0, 1.0)
 
@@ -722,6 +739,8 @@ def main() -> int:
     parser.add_argument("--no-mesh68", dest="mesh68", action="store_false")
     parser.add_argument("--bisenet", action="store_true", default=True, help="Use BiSeNet semantic face parser")
     parser.add_argument("--no-bisenet", dest="bisenet", action="store_false")
+    parser.add_argument("--mask-guard", action="store_true", default=True, help="Prevent BiSeNet/hull dropout on side-profile frames")
+    parser.add_argument("--no-mask-guard", dest="mask_guard", action="store_false")
     parser.add_argument("--face-selector", default="largest", help="largest | all | index:N | reference:<img_path>")
     parser.add_argument("--max-fps", type=float, default=0.0, help="Optional cap on output FPS")
     parser.add_argument("--scale", type=float, default=1.0, help="Optional resize factor")
@@ -799,6 +818,7 @@ def main() -> int:
             args.color_match,
             args.enhance_blend,
             soft_box_128,
+            mask_guard=args.mask_guard,
         )
         cv2.imwrite(str(args.output), res)
         print(f"[{CREDIT}] Saved swapped image -> {args.output}")
@@ -969,6 +989,7 @@ def main() -> int:
                 args.enhance_blend,
                 soft_box_128,
                 on_stage=_stage,
+                mask_guard=args.mask_guard,
             )
 
             if ckpt_dir is not None:
